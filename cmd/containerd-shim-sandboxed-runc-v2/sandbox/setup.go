@@ -503,15 +503,20 @@ func (p *initProcess) kill(ctx context.Context) (gorunc.Exit, error) {
 // is for the other cases: a process that may be alive, a plain delete that
 // failed, and a container that does not exist, where it succeeds.
 func (p *initProcess) delete(ctx context.Context) error {
+	// Read exited first: reaped reports true once the pidfd is closed.
+	var exited bool
+	select {
+	case <-p.exited:
+		exited = true
+	default:
+	}
 	if p.pidfd != nil {
 		p.pidfd.Close()
 	}
-	select {
-	case <-p.exited:
+	if exited {
 		if err := p.runtime.Delete(ctx, p.id, nil); err == nil {
 			return nil
 		}
-	default:
 	}
 	if err := p.runtime.Delete(ctx, p.id, &gorunc.DeleteOpts{Force: true}); err != nil {
 		return fmt.Errorf("failed to delete the sandbox container: %w", err)

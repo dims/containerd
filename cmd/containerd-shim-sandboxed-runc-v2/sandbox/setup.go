@@ -497,12 +497,21 @@ func (p *initProcess) kill(ctx context.Context) (gorunc.Exit, error) {
 	return p.exit, nil
 }
 
-// delete closes the pidfd and force-deletes the runc container. runc does not
-// wait for a process that has already exited, and deleting a container that
-// does not exist succeeds.
+// delete closes the pidfd and deletes the runc container. Once the exit of
+// the process is reaped, a plain delete removes the container at once. "runc
+// delete --force" sleeps 100ms first, also when the process has exited, so it
+// is for the other cases: a process that may be alive, a plain delete that
+// failed, and a container that does not exist, where it succeeds.
 func (p *initProcess) delete(ctx context.Context) error {
 	if p.pidfd != nil {
 		p.pidfd.Close()
+	}
+	select {
+	case <-p.exited:
+		if err := p.runtime.Delete(ctx, p.id, nil); err == nil {
+			return nil
+		}
+	default:
 	}
 	if err := p.runtime.Delete(ctx, p.id, &gorunc.DeleteOpts{Force: true}); err != nil {
 		return fmt.Errorf("failed to delete the sandbox container: %w", err)

@@ -464,6 +464,41 @@ func TestInitExit(t *testing.T) {
 	assert.Equal(t, 128+int(unix.SIGKILL), exit.Status)
 }
 
+// TestInitDelete checks the runc commands of a delete: a plain delete once
+// the exit of the process is reaped, a forced one when the process may be
+// alive or the plain delete fails.
+func TestInitDelete(t *testing.T) {
+	startReaper(t)
+	for _, tc := range []struct {
+		name        string
+		exited      bool
+		plainStatus int
+		want        string
+	}{
+		{name: "reaped", exited: true, want: "delete c\n"},
+		{name: "not reaped", want: "delete --force c\n"},
+		{name: "plain delete fails", exited: true, plainStatus: 1, want: "delete c\ndelete --force c\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			args := filepath.Join(dir, "args")
+			// A runc that records its arguments.
+			runc := filepath.Join(dir, "runc")
+			script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\n[ \"$2\" = --force ] || exit %d\n", args, tc.plainStatus)
+			require.NoError(t, os.WriteFile(runc, []byte(script), 0o700))
+
+			p := &initProcess{runtime: &gorunc.Runc{Command: runc}, id: "c", exited: make(chan struct{})}
+			if tc.exited {
+				close(p.exited)
+			}
+			require.NoError(t, p.delete(context.Background()))
+			got, err := os.ReadFile(args)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+		})
+	}
+}
+
 // inNamespace runs fn on a thread that entered the namespace pinned at pin
 // and returns what it reads. The thread is locked and discarded afterwards.
 func inNamespace(t *testing.T, pin string, nsType int, fn func() (string, error)) string {
